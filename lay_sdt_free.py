@@ -173,6 +173,7 @@ def doc_chi_tiet(page):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tinh"); ap.add_argument("--dia-diem"); ap.add_argument("--tu-khoa")
+    ap.add_argument("--tim", help='Từ khoá tìm, gõ gì cũng được; nhiều từ khoá cách nhau dấu phẩy hoặc chấm phẩy')
     ap.add_argument("--mien-nam", action="store_true", help="Chỉ quét 19 tỉnh từ TP.HCM đến Cà Mau")
     ap.add_argument("--vi-tri", help='Tâm quét: "10.03,105.78" hoặc tên nơi, vd "Phong Điền, Cần Thơ"')
     ap.add_argument("--ban-kinh", type=float, default=10, help="Bán kính km quanh --vi-tri (mặc định 10)")
@@ -182,8 +183,12 @@ def main():
     ap.add_argument("--hien", action="store_true", help="hiện cửa sổ trình duyệt")
     a = ap.parse_args()
 
-    tu_khoa = [l.strip() for l in Path(a.tu_khoa).read_text(encoding="utf-8").splitlines() if l.strip()] \
-        if a.tu_khoa else TU_KHOA
+    if a.tim and a.tim.strip():
+        tu_khoa = [t.strip() for t in re.split(r"[;,\n]", a.tim) if t.strip()]
+    elif a.tu_khoa:
+        tu_khoa = [l.strip() for l in Path(a.tu_khoa).read_text(encoding="utf-8").splitlines() if l.strip()]
+    else:
+        tu_khoa = TU_KHOA
     if a.dia_diem:
         noi = [l.strip() for l in Path(a.dia_diem).read_text(encoding="utf-8").splitlines() if l.strip()]
     elif a.mien_nam and not a.tinh:

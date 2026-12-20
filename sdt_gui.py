@@ -26,18 +26,32 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Lấy SĐT đại lý vật tư nông nghiệp")
-        self.geometry("760x600")
+        self.geometry("780x780")
         self.q = queue.Queue()
         self.thread = None
         pad = {"padx": 8, "pady": 4}
 
-        f = ttk.LabelFrame(self, text="1. Quét ở đâu?")
+        k = ttk.LabelFrame(self, text="1. Tìm gì?")
+        k.pack(fill="x", **pad)
+        ttk.Label(k, text="Từ khoá (gõ gì cũng được, nhiều từ khoá cách nhau dấu phẩy). Để trống = dùng sẵn các từ khoá vật tư nông nghiệp:").pack(anchor="w", **pad)
+        self.tim = ttk.Entry(k); self.tim.pack(fill="x", **pad)
+
+        f = ttk.LabelFrame(self, text="2. Quét ở đâu?")
         f.pack(fill="x", **pad)
-        self.mode = tk.StringVar(value="nam")
-        ttk.Radiobutton(f, text="Cả miền Nam (TP.HCM → Cà Mau, 19 tỉnh)", variable=self.mode, value="nam").grid(row=0, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Radiobutton(f, text="Chỉ các tỉnh này (cách nhau dấu phẩy):", variable=self.mode, value="tinh").grid(row=1, column=0, sticky="w", **pad)
-        self.tinh = ttk.Entry(f, width=45); self.tinh.insert(0, "Cần Thơ, An Giang")
-        self.tinh.grid(row=1, column=1, columnspan=2, sticky="w", **pad)
+        self.mode = tk.StringVar(value="tinh")
+        r0 = ttk.Frame(f); r0.grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Radiobutton(r0, text="Theo tỉnh:", variable=self.mode, value="tinh").pack(side="left", **pad)
+        ttk.Button(r0, text="Chọn tất cả tỉnh", command=lambda: self.chon(core.TINH)).pack(side="left", padx=2)
+        ttk.Button(r0, text="Chỉ miền Nam (TP.HCM → Cà Mau)", command=lambda: self.chon(core.MIEN_NAM)).pack(side="left", padx=2)
+        ttk.Button(r0, text="Bỏ chọn", command=lambda: self.chon([])).pack(side="left", padx=2)
+        r1 = ttk.Frame(f); r1.grid(row=1, column=0, columnspan=3, sticky="w", **pad)
+        self.lb = tk.Listbox(r1, selectmode="multiple", height=6, width=40, exportselection=False)
+        sb = ttk.Scrollbar(r1, command=self.lb.yview); self.lb.configure(yscrollcommand=sb.set)
+        self.lb.pack(side="left"); sb.pack(side="left", fill="y")
+        for t in core.TINH:
+            self.lb.insert("end", t)
+        ttk.Label(r1, text="  ← tích chọn các tỉnh muốn quét\n     (bấm từng tỉnh để chọn/bỏ)").pack(side="left")
+        self.chon(core.MIEN_NAM)
         ttk.Radiobutton(f, text="Quanh vị trí (toạ độ/địa chỉ/link Maps):", variable=self.mode, value="bk").grid(row=2, column=0, sticky="w", **pad)
         self.vitri = ttk.Entry(f, width=30); self.vitri.insert(0, "Phong Điền, Cần Thơ")
         self.vitri.grid(row=2, column=1, sticky="w", **pad)
@@ -46,10 +60,10 @@ class App(tk.Tk):
         self.bk = ttk.Spinbox(sub, from_=1, to=100, width=5); self.bk.set(10); self.bk.pack(side="left", padx=4)
         ttk.Label(sub, text="km").pack(side="left")
         ttk.Radiobutton(f, text="Theo huyện (mỗi dòng 1 huyện, ví dụ: Huyện Cờ Đỏ, Cần Thơ):", variable=self.mode, value="huyen").grid(row=3, column=0, columnspan=3, sticky="w", **pad)
-        self.huyen = tk.Text(f, height=4, width=70)
+        self.huyen = tk.Text(f, height=3, width=70)
         self.huyen.grid(row=4, column=0, columnspan=3, sticky="w", **pad)
 
-        g = ttk.LabelFrame(self, text="2. File")
+        g = ttk.LabelFrame(self, text="3. File")
         g.pack(fill="x", **pad)
         ttk.Label(g, text="Danh sách số ĐÃ TREO (Excel/CSV/TXT, bỏ trống nếu chưa có):").grid(row=0, column=0, columnspan=2, sticky="w", **pad)
         self.excl = ttk.Entry(g, width=70); self.excl.grid(row=1, column=0, sticky="w", **pad)
@@ -70,6 +84,13 @@ class App(tk.Tk):
         self.log = scrolledtext.ScrolledText(self, height=14, state="disabled")
         self.log.pack(fill="both", expand=True, **pad)
         self.after(200, self.pump)
+
+    def chon(self, names):
+        self.mode.set("tinh")
+        self.lb.selection_clear(0, "end")
+        for i, t in enumerate(core.TINH):
+            if t in names:
+                self.lb.selection_set(i)
 
     def pick_excl(self):
         p = filedialog.askopenfilename(filetypes=[("Danh sách số", "*.xlsx *.csv *.txt"), ("Tất cả", "*.*")])
@@ -106,10 +127,13 @@ class App(tk.Tk):
         args = ["--out", self.out.get().strip()]
         if self.excl.get().strip():
             args += ["--loai-tru", self.excl.get().strip()]
-        if m == "nam":
-            args += ["--mien-nam"]
-        elif m == "tinh":
-            args += ["--tinh", self.tinh.get().strip()]
+        if self.tim.get().strip():
+            args += ["--tim", self.tim.get().strip()]
+        if m == "tinh":
+            ds = [core.TINH[i] for i in self.lb.curselection()]
+            if not ds:
+                return messagebox.showwarning("Thiếu", "Hãy chọn ít nhất một tỉnh.")
+            args += ["--tinh", ",".join(ds)]
         elif m == "bk":
             args += ["--vi-tri", self.vitri.get().strip(), "--ban-kinh", str(self.bk.get())]
         else:
