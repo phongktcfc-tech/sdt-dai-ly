@@ -13,6 +13,9 @@ Lưu ý: chạy chậm và nhẹ nhàng (có nghỉ giữa các lần) để ít
 CAPTCHA, tool sẽ dừng - đợi một lúc/đổi mạng rồi chạy lại, nó tiếp tục không trùng.
 """
 import argparse
+import datetime
+import hashlib
+import json
 import os
 import random
 import sys
@@ -58,6 +61,25 @@ NGANH = {
     "Khách sạn, homestay": ["khách sạn", "homestay", "nhà nghỉ"],
     "Giáo dục": ["trung tâm ngoại ngữ", "trung tâm gia sư", "trường mầm non"],
     "Thời trang": ["shop quần áo", "cửa hàng giày dép"],
+}
+PHIEN_BAN = "2.1"
+# 34 tỉnh từ 1/7/2025 -> các tỉnh cũ gộp lại. Vẫn quét theo tên cũ vì mỗi lượt Maps chỉ trả tối đa ~120 nơi.
+TINH_MOI = {
+    "Hà Nội": ["Hà Nội"], "Hải Phòng": ["Hải Phòng", "Hải Dương"], "Quảng Ninh": ["Quảng Ninh"],
+    "Bắc Ninh": ["Bắc Ninh", "Bắc Giang"], "Hưng Yên": ["Hưng Yên", "Thái Bình"],
+    "Ninh Bình": ["Ninh Bình", "Hà Nam", "Nam Định"], "Phú Thọ": ["Phú Thọ", "Vĩnh Phúc", "Hòa Bình"],
+    "Thái Nguyên": ["Thái Nguyên", "Bắc Kạn"], "Tuyên Quang": ["Tuyên Quang", "Hà Giang"],
+    "Lào Cai": ["Lào Cai", "Yên Bái"], "Cao Bằng": ["Cao Bằng"], "Lạng Sơn": ["Lạng Sơn"],
+    "Lai Châu": ["Lai Châu"], "Điện Biên": ["Điện Biên"], "Sơn La": ["Sơn La"],
+    "Thanh Hóa": ["Thanh Hóa"], "Nghệ An": ["Nghệ An"], "Hà Tĩnh": ["Hà Tĩnh"],
+    "Quảng Trị": ["Quảng Trị", "Quảng Bình"], "Huế": ["Thừa Thiên Huế"], "Đà Nẵng": ["Đà Nẵng", "Quảng Nam"],
+    "Quảng Ngãi": ["Quảng Ngãi", "Kon Tum"], "Gia Lai": ["Gia Lai", "Bình Định"],
+    "Đắk Lắk": ["Đắk Lắk", "Phú Yên"], "Khánh Hòa": ["Khánh Hòa", "Ninh Thuận"],
+    "Lâm Đồng": ["Lâm Đồng", "Đắk Nông", "Bình Thuận"],
+    "TP. Hồ Chí Minh": ["TP. Hồ Chí Minh", "Bình Dương", "Bà Rịa - Vũng Tàu"],
+    "Đồng Nai": ["Đồng Nai", "Bình Phước"], "Tây Ninh": ["Tây Ninh", "Long An"],
+    "Cần Thơ": ["Cần Thơ", "Sóc Trăng", "Hậu Giang"], "Vĩnh Long": ["Vĩnh Long", "Bến Tre", "Trà Vinh"],
+    "Đồng Tháp": ["Đồng Tháp", "Tiền Giang"], "An Giang": ["An Giang", "Kiên Giang"], "Cà Mau": ["Cà Mau", "Bạc Liêu"],
 }
 COORD_RE = re.compile(r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)")
 
@@ -115,7 +137,8 @@ def luoi_diem(lat0, lng0, r_km, buoc=4.0):
 
 COT = [("SĐT", 15), ("Tên cửa hàng", 42), ("Trạng thái gọi", 16), ("Ghi chú", 28), ("Địa chỉ", 52),
        ("Tỉnh/TP", 18), ("Ngành", 26), ("Loại số", 11), ("Zalo", 12), ("Điểm sao", 10),
-       ("Lượt đánh giá", 14), ("Website", 32), ("Google Maps", 13)]
+       ("Lượt đánh giá", 14), ("Website", 32), ("Google Maps", 13),
+       ("Ngày tìm thấy", 14), ("Người phụ trách", 18)]
 TRANG_THAI = ["Chưa gọi", "Đã gọi", "Quan tâm", "Hẹn gọi lại", "Từ chối", "Sai số"]
 SHEET_TK = "Thống kê"
 
@@ -177,7 +200,7 @@ def _thong_ke(wb, ws):
     from openpyxl.styles import Font
     cot = _cot(ws)
     lay = lambda r, ten: (r[cot[ten] - 1] if ten in cot and cot[ten] <= len(r) else None)
-    tinh, nganh, tt, dd, tong, web = Counter(), Counter(), Counter(), 0, 0, 0
+    tinh, nganh, tt, ai, dd, tong, web = Counter(), Counter(), Counter(), Counter(), 0, 0, 0
     for r in ws.iter_rows(min_row=2, values_only=True):
         sdt = chuan_hoa_sdt(str(r[0] or ""))
         if not sdt:
@@ -188,6 +211,8 @@ def _thong_ke(wb, ws):
         tinh[lay(r, "Tỉnh/TP") or tinh_tu_dia_chi(lay(r, "Địa chỉ")) or "(không rõ)"] += 1
         nganh[lay(r, "Ngành") or "(không rõ)"] += 1
         tt[lay(r, "Trạng thái gọi") or "Chưa gọi"] += 1
+        if lay(r, "Người phụ trách"):
+            ai[lay(r, "Người phụ trách")] += 1
     if SHEET_TK in wb.sheetnames:
         del wb[SHEET_TK]
     tk = wb.create_sheet(SHEET_TK)
@@ -195,6 +220,8 @@ def _thong_ke(wb, ws):
                           ("Có website", web), ("Chưa có website", tong - web)]),
             ("Theo trạng thái gọi", tt.most_common()), ("Theo tỉnh/TP", tinh.most_common()),
             ("Theo ngành (30 ngành nhiều nhất)", nganh.most_common(30))]
+    if ai:
+        bang.insert(2, ("Theo người phụ trách", ai.most_common()))
     n = 1
     for ten, ds in bang:
         for x in [(ten, "Số lượng"), *ds]:
@@ -206,8 +233,9 @@ def _thong_ke(wb, ws):
     tk.column_dimensions["B"].width = 12
 
 
-def _ghi(path_doc, rows, path_ghi):
-    """Mở file cũ (nếu có), thêm các dòng chưa có, ghi ra path_ghi."""
+def _ghi(path_doc, rows, path_ghi, cap_nhat=False, sua=None):
+    """Mở file cũ (nếu có), thêm các dòng chưa có, ghi ra path_ghi.
+    cap_nhat: số đã có thì lấy thêm trạng thái, ghi chú, người phụ trách từ rows. sua(ws, cot): chỉnh thêm trước khi lưu."""
     import openpyxl
     from openpyxl.styles import Alignment, Font, PatternFill
     if path_doc and Path(path_doc).exists():
@@ -225,14 +253,22 @@ def _ghi(path_doc, rows, path_ghi):
             c.fill = PatternFill("solid", fgColor="0B6B4F")
             c.alignment = Alignment(horizontal="center")
             ws.column_dimensions[c.column_letter].width = rong
-    co = {chuan_hoa_sdt(str(r[0] or "")) for r in ws.iter_rows(min_row=2, max_col=1, values_only=True)}
+    dong_cua = {}
+    for k in range(2, ws.max_row + 1):
+        so = chuan_hoa_sdt(str(ws.cell(k, 1).value or ""))
+        if so:
+            dong_cua.setdefault(so, k)
     link = Font(color="0563C1", underline="single")
     n = ws.max_row
+    them = 0
     for r in rows:
-        if r["SĐT"] in co:
+        if r["SĐT"] in dong_cua:
+            if cap_nhat:
+                _cap_nhat_dong(ws, dong_cua[r["SĐT"]], cot, r)
             continue
-        co.add(r["SĐT"])
+        them += 1
         n += 1
+        dong_cua[r["SĐT"]] = n
         for ten, _ in COT:
             v = r.get(ten)
             if v in (None, ""):
@@ -246,9 +282,13 @@ def _ghi(path_doc, rows, path_ghi):
                 c.value = v
                 if isinstance(v, str):
                     c.data_type = "s"            # tên bắt đầu bằng "=" không bị hiểu là công thức
+                elif isinstance(v, (datetime.date, datetime.datetime)):
+                    c.number_format = "dd/mm/yyyy"
             if ten == "SĐT":
                 c.number_format = "@"
                 c.font = Font(bold=True, size=12)
+    if sua:
+        sua(ws, cot)
     ws.auto_filter.ref = ws.dimensions
     _thong_ke(wb, ws)
     tam = Path(path_ghi).with_name("~" + Path(path_ghi).stem + ".tmp")
@@ -258,6 +298,142 @@ def _ghi(path_doc, rows, path_ghi):
     finally:
         if tam.exists():
             tam.unlink()
+    return them
+
+
+def _cap_nhat_dong(ws, k, cot, r):
+    """File gộp sau thắng nếu có trạng thái thật; ghi chú khác nhau thì giữ cả hai."""
+    tt = r.get("Trạng thái gọi")
+    if tt and tt != "Chưa gọi":
+        ws.cell(k, cot["Trạng thái gọi"]).value = tt
+    moi, o = str(r.get("Ghi chú") or "").strip(), ws.cell(k, cot["Ghi chú"])
+    cu = str(o.value or "").strip()
+    if moi and moi not in cu:
+        o.value = moi if cu in moi else cu + " | " + moi
+        o.data_type = "s"
+    if r.get("Người phụ trách") and not ws.cell(k, cot["Người phụ trách"]).value:
+        ws.cell(k, cot["Người phụ trách"]).value = r["Người phụ trách"]
+
+
+def doc_dong(path):
+    """Đọc file kết quả -> danh sách dict theo tên cột."""
+    import openpyxl
+    ws = _sheet(openpyxl.load_workbook(path))
+    cot, rows = _cot(ws), []
+    for r in ws.iter_rows(min_row=2):
+        d = {}
+        for ten, _ in COT:
+            c = r[cot[ten] - 1] if ten in cot and cot[ten] <= len(r) else None
+            if c is not None:
+                d[ten] = c.hyperlink.target if c.hyperlink and ten in ("Google Maps", "Zalo") else c.value
+        d["SĐT"] = chuan_hoa_sdt(str(d.get("SĐT") or ""))
+        if d["SĐT"]:
+            rows.append(d)
+    return rows
+
+
+def _dang_mo(*paths):
+    """Báo sớm nếu có file đang mở trong Excel, trước khi ghi bất cứ thứ gì."""
+    for p in paths:
+        if Path(p).exists():
+            try:
+                open(p, "r+b").close()
+            except PermissionError:
+                raise RuntimeError(f"File {Path(p).name} đang mở trong Excel. Đóng Excel rồi bấm lại.")
+
+
+def gop_file(files, out):
+    """Gộp nhiều file kết quả vào out (out có sẵn thì ghi thêm vào). Không sửa các file nguồn khác."""
+    out = Path(out).with_suffix(".xlsx")
+    nguon = [f for f in dict.fromkeys(map(str, files)) if Path(f).resolve() != out.resolve()]
+    if not nguon:
+        raise RuntimeError("Hãy chọn ít nhất một file khác với file kết quả.")
+    _dang_mo(out)
+    rows = []
+    for f in nguon:
+        try:
+            rows += doc_dong(f)
+        except RuntimeError:
+            raise RuntimeError(f"{Path(f).name} không phải file của tool này (cột đầu không phải SĐT).")
+        except PermissionError:
+            raise RuntimeError(f"File {Path(f).name} đang mở trong Excel. Đóng Excel rồi bấm lại.")
+    them = _ghi(out, rows, out, cap_nhat=True)
+    return {"doc": len(rows), "them": them, "tong": len(doc_so_trong_file(out)), "out": str(out)}
+
+
+def chia_sale(path, ten_sale, chi_chua_goi=True):
+    """Chia đều các số chưa có người phụ trách. Ghi tên vào file chính và tạo mỗi người một file riêng."""
+    path = Path(path)
+    sach = lambda t: re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", t).strip(" .")
+    gon = {}
+    for t in map(sach, ten_sale):
+        if t:
+            gon.setdefault(t.lower(), t)             # tên trùng thì giữ cách viết đầu tiên
+    ten_sale = list(gon.values())
+    if not ten_sale:
+        raise RuntimeError("Hãy nhập tên ít nhất một nhân viên.")
+    if not path.exists():
+        raise RuntimeError("Không tìm thấy file Excel cần chia.")
+    thu_muc = path.with_name(path.stem + " - chia sale")
+    file_cua = {t: thu_muc / f"{t}.xlsx" for t in ten_sale}
+    _dang_mo(path, *file_cua.values())
+    rows = [r for r in doc_dong(path) if not r.get("Người phụ trách")
+            and (not chi_chua_goi or (r.get("Trạng thái gọi") or "Chưa gọi") == "Chưa gọi")]
+    if not rows:
+        raise RuntimeError("Không còn số nào để chia: số đã có người phụ trách hoặc đã gọi rồi.")
+    phan = {t: rows[i::len(ten_sale)] for i, t in enumerate(ten_sale)}
+    cua = {r["SĐT"]: t for t, ds in phan.items() for r in ds}
+
+    def ghi_ten(ws, cot):
+        for k in range(2, ws.max_row + 1):
+            t = cua.get(chuan_hoa_sdt(str(ws.cell(k, 1).value or "")))
+            if t:
+                ws.cell(k, cot["Người phụ trách"]).value = t
+    thu_muc.mkdir(exist_ok=True)
+    for t, ds in phan.items():
+        if ds:
+            _ghi(file_cua[t], [{**r, "Người phụ trách": t} for r in ds], file_cua[t])
+    _ghi(path, [], path, sua=ghi_ten)
+    return {"chia": {t: len(ds) for t, ds in phan.items()}, "thu_muc": str(thu_muc)}
+
+
+# ---------- nhớ các lượt đã quét xong, để lần sau chạy tiếp đúng chỗ dở
+class NhoLuot:
+    def __init__(self, file, out, cfg):
+        self.file, self.k = file, str(Path(out).resolve()).lower()
+        dau = [bool(cfg.get("chi_di_dong")), bool(cfg.get("chua_web")), float(cfg.get("sao_min") or 0),
+               cfg.get("chi_giu_dia_chi") or "", sorted(cfg.get("loai_tru") or [])]
+        self.dau = hashlib.sha1(json.dumps(dau).encode()).hexdigest()[:12]   # đổi bộ lọc thì phải quét lại
+        self.tat = self._doc()
+        d = self.tat.get(self.k) or {}
+        if d.get("dau") != self.dau or not Path(out).exists():
+            d = {}
+        self.xong, self.xem = set(d.get("xong", [])), set(d.get("xem", []))
+
+    def _doc(self):
+        try:
+            return json.loads(Path(self.file).read_text(encoding="utf-8")) if self.file else {}
+        except (OSError, ValueError):
+            return {}
+
+    @staticmethod
+    def ten(noi, la, ln, kw):
+        return f"{kw}|{noi}" if noi else f"{kw}|{la:.4f},{ln:.4f}"
+
+    def ghi(self):
+        if not self.file:
+            return
+        self.tat.pop(self.k, None)
+        self.tat[self.k] = {"dau": self.dau, "xong": sorted(self.xong), "xem": sorted(self.xem)}
+        while len(self.tat) > 30:                    # chỉ nhớ 30 file gần nhất
+            self.tat.pop(next(iter(self.tat)))
+        try:
+            Path(self.file).parent.mkdir(parents=True, exist_ok=True)
+            t = Path(str(self.file) + ".tmp")
+            t.write_text(json.dumps(self.tat, ensure_ascii=False), encoding="utf-8")
+            os.replace(t, self.file)
+        except OSError:
+            pass
 
 
 def file_tam(path):
@@ -276,22 +452,11 @@ def luu(rows, path):
 
 def gop_file_tam(path):
     """Gộp file _luu_tam còn lại từ lần trước vào file chính rồi xoá file tạm."""
-    import openpyxl
     alt = file_tam(path)
     if not alt.exists():
         return 0
-    ws = _sheet(openpyxl.load_workbook(alt))
-    cot, rows = _cot(ws), []
-    for r in ws.iter_rows(min_row=2):
-        d = {}
-        for ten, _ in COT:
-            c = r[cot[ten] - 1] if ten in cot else None
-            if c is not None:
-                d[ten] = c.hyperlink.target if c.hyperlink and ten in ("Google Maps", "Zalo") else c.value
-        d["SĐT"] = chuan_hoa_sdt(str(d.get("SĐT") or ""))
-        if d["SĐT"]:
-            rows.append(d)
-    _ghi(path, rows, path)
+    rows = doc_dong(alt)
+    _ghi(path, rows, path, cap_nhat=True)
     alt.unlink()
     return len(rows)
 
@@ -382,7 +547,11 @@ def quet(cfg, bao, dung):
     if da_co:
         bao("log", f"Chạy tiếp: file Excel đã có {len(da_co)} số.")
     seen = da_co | doc_so_da_treo(cfg.get("loai_tru") or [])
-    da_xem, cho_luu = set(), []
+    nho = NhoLuot(cfg.get("nho"), out, cfg)
+    if cfg.get("quet_lai"):
+        nho.xong, nho.xem = set(), set()
+    da_xem, vua_xem, cho_luu = set(nho.xem), set(), []
+    hom_nay = datetime.date.today()
     dem = {"moi": 0, "trung": 0, "khong_so": 0, "loc": 0}
     luu_luc = time.time()
 
@@ -437,9 +606,13 @@ def quet(cfg, bao, dung):
                 muc_tieu = [("", la, ln) for la, ln in luoi_diem(*tam, bk, 6.0)]
             else:
                 muc_tieu = [(n, None, None) for n in cfg["noi"]]
-            viec = [(m, kw) for m in muc_tieu for kw in cfg["tu_khoa"]]
-            for i, ((noi, la, ln), kw) in enumerate(viec):
-                q = f"{kw} tại {noi}" if noi else f"{kw} (điểm {i // len(cfg['tu_khoa']) + 1}/{len(muc_tieu)})"
+            tat_ca = [(k, *m, kw) for k, m in enumerate(muc_tieu, 1) for kw in cfg["tu_khoa"]]
+            viec = [v for v in tat_ca if nho.ten(*v[1:]) not in nho.xong]
+            if len(viec) < len(tat_ca):
+                bao("log", f"Bỏ qua {len(tat_ca) - len(viec)} lượt đã quét xong lần trước, làm tiếp {len(viec)} lượt.")
+            bao("bo_qua", len(tat_ca) - len(viec))
+            for i, (diem, noi, la, ln, kw) in enumerate(viec):
+                q = f"{kw} tại {noi}" if noi else f"{kw} (điểm {diem}/{len(muc_tieu)})"
                 bao("tien_do", {"i": i, "tong": len(viec), "q": q})
                 if noi:
                     url = "https://www.google.com/maps/search/" + quote(q, safe="") + "?hl=vi"
@@ -457,7 +630,8 @@ def quet(cfg, bao, dung):
                 except PWError:
                     bao("log", f"Bỏ qua (mạng chậm hoặc lỗi trang): {q}")
                     continue
-                for k, the in enumerate(cac_the):
+                so_the, thu_lai, hong = len(cac_the), set(), 0
+                for k, the in enumerate(cac_the):         # nơi lỗi được nối thêm vào cuối để thử lại một lần
                     bao("tien_do", {"i": i + 0.15 + 0.85 * k / len(cac_the), "tong": len(viec), "q": q})
                     if dung.is_set():
                         raise Dung
@@ -491,8 +665,15 @@ def quet(cfg, bao, dung):
                         r["Địa chỉ"] = dc or r["Địa chỉ"]
                         r["Ngành"] = ng or r["Ngành"]
                     except PWError:
-                        if cfg.get("chua_web"):
-                            continue              # không đọc được website thì không dám kết luận là chưa có
+                        if ma not in thu_lai:
+                            thu_lai.add(ma)
+                            da_xem.discard(ma)
+                            cac_the.append(the)
+                            continue
+                        hong += 1
+                        if cfg.get("chua_web") or not r["SĐT"]:
+                            continue
+                    vua_xem.add(ma)
                     if not r["SĐT"]:
                         dem["khong_so"] += 1
                         continue
@@ -507,6 +688,7 @@ def quet(cfg, bao, dung):
                     seen.add(r["SĐT"])
                     dd = la_di_dong(r["SĐT"])
                     r.update({"Website": web, "Google Maps": the["h"], "Trạng thái gọi": "Chưa gọi",
+                              "Ngày tìm thấy": hom_nay,
                               "Loại số": "Di động" if dd else "Cố định",
                               "Zalo": "https://zalo.me/" + r["SĐT"] if dd else "",
                               "Tỉnh/TP": tinh_tu_dia_chi(r["Địa chỉ"]) or noi})
@@ -517,10 +699,22 @@ def quet(cfg, bao, dung):
                     if time.time() - luu_luc > 60:
                         if luu(cho_luu, out) == out:
                             cho_luu.clear()
+                        nho.xem |= vua_xem
+                        nho.ghi()
                         luu_luc = time.time()
                     nghi(random.randint(300, 700))
+                # lưu số trước rồi mới đánh dấu lượt này đã xong
+                if cho_luu and luu(cho_luu, out) == out:
+                    cho_luu.clear()
+                luu_luc = time.time()
+                if hong:
+                    bao("log", f"{hong} nơi không mở được, lần chạy sau sẽ thử lại.")
+                else:
+                    nho.xong.add(nho.ten(noi, la, ln, kw))
+                nho.xem |= vua_xem
+                nho.ghi()
                 bao("dem", dict(dem))
-                bao("log", f"[{i + 1}/{len(viec)}] {q}: {len(cac_the)} nơi, +{dem['moi'] - truoc} số mới")
+                bao("log", f"[{i + 1}/{len(viec)}] {q}: {so_the} nơi, +{dem['moi'] - truoc} số mới")
                 bao("tien_do", {"i": i + 1, "tong": len(viec), "q": q})
                 if i + 1 < len(viec):
                     nghi(random.randint(2000, 4500))
@@ -530,6 +724,8 @@ def quet(cfg, bao, dung):
             noi_luu = out
             if cho_luu:
                 noi_luu = luu(cho_luu, out)
+                nho.xem |= vua_xem
+                nho.ghi()
                 if noi_luu != out:
                     bao("log", f"{out.name} đang mở trong Excel nên số mới nằm tạm ở {noi_luu.name}. Đóng Excel, lần chạy sau tool tự gộp lại.")
                 elif file_tam(out).exists():
@@ -554,6 +750,7 @@ def main():
     ap.add_argument("--sao-min", type=float, default=0, help="Điểm sao tối thiểu")
     ap.add_argument("--loai-tru", nargs="*", default=[])
     ap.add_argument("--out", default="ket_qua.xlsx", help="File Excel kết quả (.xlsx)")
+    ap.add_argument("--quet-lai", action="store_true", help="Quét lại từ đầu, không bỏ qua lượt đã xong")
     ap.add_argument("--hien", action="store_true", help="hiện cửa sổ trình duyệt")
     a = ap.parse_args()
 

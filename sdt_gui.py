@@ -16,6 +16,8 @@ import lay_sdt_free as core
 
 DATA = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SDT_Dai_Ly")
 CAI_DAT = os.path.join(DATA, "caidat.json")
+NHO = os.path.join(DATA, "tien_do.json")
+TRANG_LOI = "https://github.com/phongktcfc-tech/sdt-dai-ly/issues"
 NHIP = 200          # ms
 
 
@@ -65,7 +67,7 @@ class App:
                 if self.duong == "/":
                     return self._gui(HTML.encode(), "text/html")
                 if self.duong == "/init":
-                    return self._gui({"nganh": core.NGANH, "vung": core.VUNG, "cai_dat": app.doc_cai_dat(),
+                    return self._gui({"nganh": core.NGANH, "vung": core.VUNG, "moi": core.TINH_MOI, "ban": core.PHIEN_BAN, "cai_dat": app.doc_cai_dat(),
                                       "thu_muc": os.path.join(os.path.expanduser("~"), "Documents")})
                 if self.duong == "/state":
                     return self._gui(app.trang_thai(self.q))
@@ -78,7 +80,8 @@ class App:
                 try:
                     d = json.loads(self.rfile.read(n) or b"{}")
                     f = {"/start": app.bat_dau, "/stop": app.ngung, "/pick": app.chon_file,
-                         "/open": app.mo, "/bye": app.bye}[self.duong]
+                         "/open": app.mo, "/bye": app.bye, "/nho": app.nho_cai_dat, "/uoc": app.uoc,
+                         "/link": app.mo_link, "/chia": app.chia, "/gop": app.gop}[self.duong]
                     self._gui(f(d) or {})
                 except Exception as e:
                     self._gui({"loi": str(e)}, ma=400)
@@ -136,7 +139,7 @@ class App:
     # ---------- trạng thái
     def _moi(self):
         return {"id": secrets.token_hex(4), "chay": False, "i": 0, "tong": 0, "q": "", "so": [], "log": [],
-                "dem": {"moi": 0, "trung": 0, "khong_so": 0, "loc": 0}, "out": "", "loi": "", "xong": False,
+                "dem": {"moi": 0, "trung": 0, "khong_so": 0, "loc": 0}, "out": "", "loi": "", "xong": False, "bo_qua": 0,
                 "t0": time.time(), "t1": None}
 
     def trang_thai(self, q):
@@ -147,7 +150,7 @@ class App:
             tu = int(q.get("n", 0)) if q.get("id") == s["id"] else 0
             qua = (s["t1"] or time.time()) - s["t0"]
             con = qua / s["i"] * (s["tong"] - s["i"]) if s["chay"] and s["i"] >= 1 else None
-            return {**{k: s[k] for k in ("id", "chay", "i", "tong", "q", "dem", "out", "loi", "xong")},
+            return {**{k: s[k] for k in ("id", "chay", "i", "tong", "q", "dem", "out", "loi", "xong", "bo_qua")},
                     "so": s["so"][tu:tu + 500], "tu": tu, "log": s["log"][-60:], "qua": qua, "con": con,
                     "dang_dung": s["chay"] and self.dung.is_set()}
 
@@ -157,25 +160,29 @@ class App:
                 self.st["log"].append(d)
             elif loai == "tien_do":
                 self.st.update(d)
+            elif loai == "bo_qua":
+                self.st["bo_qua"] = d
             elif loai == "dem":
                 self.st["dem"] = d
             elif loai == "so":
                 self.st["so"].append({k: d.get(k) for k in ("SĐT", "Tên cửa hàng", "Địa chỉ", "Ngành", "Loại số",
-                                                            "Điểm sao", "Lượt đánh giá", "Google Maps", "Zalo")})
+                                                            "Điểm sao", "Lượt đánh giá", "Google Maps", "Zalo", "Tỉnh/TP")})
 
     # ---------- lệnh từ trang
-    def bat_dau(self, d):
+    def _cfg(self, d):
+        """Đổi dữ liệu form thành cấu hình quét, thiếu gì thì báo."""
         tu_khoa = core.tach(d.get("tim"))
         if not tu_khoa:
             raise ValueError("Hãy nhập từ khoá hoặc chọn một ngành.")
         cfg = {"tu_khoa": tu_khoa, "hien": bool(d.get("hien")), "chi_di_dong": bool(d.get("chi_di_dong")),
-               "chua_web": bool(d.get("chua_web")), "sao_min": float(d.get("sao_min") or 0)}
+               "chua_web": bool(d.get("chua_web")), "sao_min": float(d.get("sao_min") or 0),
+               "quet_lai": bool(d.get("quet_lai")), "nho": NHO}
         if d.get("kieu") == "vitri":
             if not (d.get("vi_tri") or "").strip():
                 raise ValueError("Hãy nhập vị trí trung tâm.")
             cfg.update(vi_tri=d["vi_tri"].strip(), ban_kinh=max(1.0, min(50.0, float(d.get("ban_kinh") or 5))))
         elif d.get("kieu") == "huyen":
-            cfg["noi"] = [x.strip() for x in (d.get("huyen") or "").splitlines() if x.strip()]
+            cfg["noi"] = list(dict.fromkeys(x.strip() for x in (d.get("huyen") or "").splitlines() if x.strip()))
             if not cfg["noi"]:
                 raise ValueError("Hãy nhập ít nhất một huyện hoặc xã.")
         else:
@@ -187,10 +194,30 @@ class App:
             if not os.path.isfile(treo):
                 raise ValueError("Không tìm thấy file số đã có: " + treo)
             cfg["loai_tru"] = [treo]
-        out = (d.get("out") or "").strip()
+        cfg["out"] = self._duong_dan(d.get("out"))
+        return cfg
+
+    @staticmethod
+    def _duong_dan(out):
+        out = (out or "").strip()
         if not os.path.isabs(out) or not re.sub(r"\.xlsx$", "", os.path.basename(out), flags=re.I).strip():
             raise ValueError("Hãy chọn nơi lưu file Excel.")
-        cfg["out"] = out if out.lower().endswith(".xlsx") else out + ".xlsx"
+        return out if out.lower().endswith(".xlsx") else out + ".xlsx"
+
+    def uoc(self, d):
+        """Còn bao nhiêu lượt chưa quét (theo tỉnh/huyện; theo vị trí thì phải mở Maps mới biết)."""
+        try:
+            cfg = self._cfg(d)
+        except ValueError:
+            return {}
+        if "noi" not in cfg:
+            return {}
+        nho = core.NhoLuot(NHO, cfg["out"], cfg)
+        tat = [nho.ten(n, None, None, k) for n in cfg["noi"] for k in cfg["tu_khoa"]]
+        return {"tong": len(tat), "xong": sum(t in nho.xong for t in tat)}
+
+    def bat_dau(self, d):
+        cfg = self._cfg(d)
         with self.khoa:
             if self.thread and self.thread.is_alive():
                 raise ValueError("Tool đang chạy rồi.")
@@ -199,12 +226,38 @@ class App:
             self.st.update(chay=True, out=cfg["out"])
             self.thread = threading.Thread(target=self._chay, args=(cfg,), daemon=True)
             self.thread.start()
+        d.pop("quet_lai", None)
+        self.nho_cai_dat(d)
+
+    def nho_cai_dat(self, d):
         try:
             os.makedirs(DATA, exist_ok=True)
+            moi = {**(self.doc_cai_dat() or {}), **d}
             with open(CAI_DAT, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False)
+                json.dump(moi, f, ensure_ascii=False)
         except OSError:
             pass
+
+    def _ranh(self):
+        if self.thread and self.thread.is_alive():
+            raise ValueError("Tool đang quét. Đợi xong hoặc bấm Dừng rồi hãy làm việc này.")
+
+    def chia(self, d):
+        self._ranh()
+        kq = core.chia_sale(self._duong_dan(d.get("file")), (d.get("ten") or "").splitlines(), bool(d.get("chua_goi")))
+        os.startfile(kq["thu_muc"])
+        return kq
+
+    def gop(self, d):
+        self._ranh()
+        return core.gop_file(d.get("files") or [], self._duong_dan(d.get("out")))
+
+    def mo_link(self, d):
+        """Mở bằng trình duyệt chính của người dùng (đã đăng nhập sẵn), chỉ cho phép vài địa chỉ."""
+        u = d.get("url") or ""
+        if not (re.fullmatch(r"https://zalo\.me/0\d{9}", u) or u.startswith("https://www.google.com/maps/") or u == TRANG_LOI):
+            raise ValueError("Liên kết không hợp lệ.")
+        webbrowser.open(u)
 
     def _chay(self, cfg):
         loi, kq = "", {}
@@ -237,6 +290,9 @@ class App:
             if d.get("loai") == "treo":
                 return filedialog.askopenfilename(parent=self.root, title="Chọn file số đã có",
                                                   filetypes=[("Danh sách số", "*.xlsx *.csv *.txt"), ("Tất cả", "*.*")])
+            if d.get("loai") in ("excel", "nhieu"):
+                ham = filedialog.askopenfilenames if d["loai"] == "nhieu" else filedialog.askopenfilename
+                return ham(parent=self.root, title="Chọn file Excel của tool", filetypes=[("Excel", "*.xlsx")])
             cu = d.get("cu") or ""
             return filedialog.asksaveasfilename(parent=self.root, title="Lưu kết quả vào", confirmoverwrite=False,
                                                 defaultextension=".xlsx", filetypes=[("Excel", "*.xlsx")],
@@ -244,7 +300,10 @@ class App:
         hop, xong = [], threading.Event()
         self.viec_ui.put((hoi, hop, xong))
         xong.wait()
-        return {"file": os.path.normpath(hop[0]) if hop and hop[0] else ""}
+        kq = hop[0] if hop else ""
+        if d.get("loai") == "nhieu":
+            return {"files": [os.path.normpath(x) for x in kq or ()]}
+        return {"file": os.path.normpath(kq) if kq else ""}
 
     def mo(self, d):
         out = self.st["out"]
@@ -338,6 +397,7 @@ table{width:100%;border-collapse:collapse}
 th{position:sticky;top:0;background:var(--the);text-align:left;font-size:13px;color:var(--mo);font-weight:600;white-space:nowrap;padding:10px 14px;box-shadow:inset 0 -1px var(--vien);z-index:1}
 td{padding:9px 14px;border-top:1px solid var(--vien);vertical-align:top}
 tr:first-child td{border-top:0}
+td:last-child{white-space:nowrap}
 .sdt{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;background:none;border:0;padding:0;cursor:pointer;letter-spacing:.01em}
 .sdt:hover{color:var(--chinh-dam);text-decoration:underline;text-underline-offset:3px}
 td small{display:block;color:var(--mo);font-size:13px}
@@ -345,6 +405,19 @@ td a{color:var(--chinh-dam);margin-right:10px;white-space:nowrap}
 .sao{white-space:nowrap;font-variant-numeric:tabular-nums}
 .trong{max-width:440px;margin:12vh auto 0;padding:0 24px;text-align:center;color:var(--mo)}
 .trong b{display:block;color:var(--chu);font-size:19px;margin-bottom:6px}
+dialog{width:min(560px,calc(100vw - 32px));max-height:88vh;border:1px solid var(--vien);border-radius:14px;padding:22px 24px;background:var(--the);color:var(--chu)}
+dialog::backdrop{background:#0008}
+dialog h2{font-size:18px;margin:0 0 6px;font-weight:650}
+dialog section+section{border-top:1px solid var(--vien);margin-top:22px;padding-top:20px}
+dialog p{margin:0 0 8px}
+.xem{background:var(--nhat);border-radius:8px;padding:10px 13px;white-space:pre-wrap;margin-top:6px;overflow-wrap:anywhere}
+.cuoi{display:flex;gap:8px;margin-top:16px;align-items:center;flex-wrap:wrap}
+.nut.chinh{background:var(--chinh);border-color:var(--chinh);color:var(--tren-chinh);font-weight:600}
+.nut.chinh:hover:not(:disabled){background:var(--chinh-dam)}
+.lien{background:none;border:0;padding:0;margin-right:10px;color:var(--chinh-dam);cursor:pointer;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.gat{display:flex;align-items:center;gap:7px;margin-left:auto;cursor:pointer;white-space:nowrap}
+.tb2{padding:9px 13px;border-radius:8px;background:var(--nhat);margin-top:12px;overflow-wrap:anywhere}.tb2.loi{background:var(--do-nen);color:var(--do)}
+.nen{display:flex;justify-content:space-between;gap:16px;align-items:baseline}
 details{margin-top:10px;font-size:13px;color:var(--mo)}
 summary{cursor:pointer}
 pre{margin:6px 0 0;max-height:130px;overflow:auto;white-space:pre-wrap;font:12.5px/1.5 Consolas,monospace}
@@ -371,6 +444,7 @@ pre{margin:6px 0 0;max-height:130px;overflow:auto;white-space:pre-wrap;font:12.5
     <label><input type="radio" name="kieu" value="huyen">Theo huyện</label>
    </div>
    <div data-kieu="tinh">
+    <div class="hang" style="margin-bottom:10px"><label class="hang" style="cursor:pointer"><input type="checkbox" id="ten_moi"> Dùng tên 34 tỉnh mới sau sáp nhập</label></div>
     <div class="chips" id="vung"></div>
     <input type="search" id="loc-tinh" placeholder="Tìm tên tỉnh" aria-label="Tìm tên tỉnh" style="margin-top:10px">
     <div class="tinh" id="tinh"></div>
@@ -400,6 +474,7 @@ pre{margin:6px 0 0;max-height:130px;overflow:auto;white-space:pre-wrap;font:12.5
    <legend>Lưu vào file Excel</legend>
    <div class="hang"><input type="text" id="out" aria-label="File Excel kết quả"><button type="button" class="nut" data-chon="out">Chọn</button></div>
    <p class="goi-y">Trùng tên file cũ thì tool ghi thêm số mới, giữ nguyên ghi chú của bạn.</p>
+   <label class="tich"><input type="checkbox" id="quet_lai"><span>Quét lại từ đầu để tìm cửa hàng mới<small>Bình thường tool bỏ qua những lượt đã quét xong</small></span></label>
    <label class="tich"><input type="checkbox" id="hien"><span>Hiện trình duyệt khi quét</span></label>
   </fieldset>
  </div>
@@ -417,24 +492,57 @@ pre{margin:6px 0 0;max-height:130px;overflow:auto;white-space:pre-wrap;font:12.5
   <button class="nut" id="copydd" disabled>Copy số di động</button>
   <button class="nut" id="moexcel" disabled>Mở file Excel</button>
   <button class="nut" id="mothumuc" disabled>Mở thư mục</button>
+  <button class="nut" id="soan">Soạn tin Zalo</button>
+  <button class="nut" id="congcu">Chia, gộp file</button>
+  <label class="gat"><input type="checkbox" id="che"> Che 3 số cuối</label>
  </div>
  <div class="bang" tabindex="0" aria-label="Danh sách số">
   <div class="trong" id="trong"><b>Chưa có số nào</b>Chọn ngành và khu vực ở bên trái rồi bấm Bắt đầu quét. Số tìm được sẽ hiện ngay tại đây.</div>
   <table id="bang" hidden><thead><tr><th>SĐT</th><th>Cửa hàng</th><th>Đánh giá</th><th>Mở</th></tr></thead><tbody id="than"></tbody></table>
  </div>
  <details><summary>Nhật ký chạy</summary><pre id="log"></pre></details>
- <p class="goi-y">Số lấy từ thông tin công khai trên Google Maps. Khi gọi hoặc nhắn quảng cáo, hãy tuân thủ quy định chống tin nhắn, cuộc gọi rác và bảo vệ dữ liệu cá nhân.</p>
+ <div class="nen"><p class="goi-y">Số lấy từ thông tin công khai trên Google Maps. Khi gọi hoặc nhắn quảng cáo, hãy tuân thủ quy định chống tin nhắn, cuộc gọi rác và bảo vệ dữ liệu cá nhân.</p><p class="goi-y" style="white-space:nowrap"><span id="ban"></span> <button type="button" class="lien" id="baoloi" style="margin:0">Báo lỗi</button></p></div>
 </main>
 </div>
+<dialog id="d-tin" aria-labelledby="t-tin">
+ <h2 id="t-tin">Tin nhắn Zalo mẫu</h2>
+ <p class="goi-y">Bấm Zalo ở một cửa hàng: tin được copy sẵn và Zalo mở ra, bạn chỉ cần dán và gửi.</p>
+ <label class="nhan" for="mau">Nội dung, chèn thêm bằng nút bên dưới</label>
+ <textarea id="mau" rows="5"></textarea>
+ <div class="chips" id="chen" style="margin-top:8px"></div>
+ <div class="nhan">Xem trước</div><div class="xem" id="xemtin"></div>
+ <div class="cuoi"><button type="button" class="nut chinh" id="luutin">Lưu mẫu tin</button><button type="button" class="nut" data-dong>Đóng</button></div>
+</dialog>
+<dialog id="d-cc" aria-labelledby="t-cc">
+ <section>
+  <h2 id="t-cc">Chia số cho nhân viên</h2>
+  <p class="goi-y">Chia đều các số chưa có người phụ trách. Mỗi người một file riêng, tên được ghi vào file chính.</p>
+  <label class="nhan" for="c-file">File cần chia</label><div class="hang"><input type="text" id="c-file"><button type="button" class="nut" id="c-chon">Chọn</button></div>
+  <label class="nhan" for="c-ten">Tên nhân viên, mỗi dòng một người</label><textarea id="c-ten" rows="3" placeholder="An&#10;Bình"></textarea>
+  <label class="tich"><input type="checkbox" id="c-chua" checked><span>Chỉ chia số chưa gọi</span></label>
+  <div class="cuoi"><button type="button" class="nut chinh" id="c-lam">Chia số</button></div>
+  <div class="tb2" id="c-tb" role="status" hidden></div>
+ </section>
+ <section>
+  <h2>Gộp nhiều file làm một</h2>
+  <p class="goi-y">Bỏ số trùng, cập nhật trạng thái và ghi chú từ file của từng nhân viên. File gốc giữ nguyên.</p>
+  <label class="nhan" for="g-out">Gộp vào file</label><div class="hang"><input type="text" id="g-out"><button type="button" class="nut" id="g-chon">Chọn</button></div>
+  <div class="cuoi"><button type="button" class="nut" id="g-files">Chọn các file cần gộp</button><span id="g-ds" class="goi-y" style="margin:0"></span></div>
+  <div class="cuoi"><button type="button" class="nut chinh" id="g-lam" disabled>Gộp file</button></div>
+  <div class="tb2" id="g-tb" role="status" hidden></div>
+ </section>
+ <div class="cuoi" style="justify-content:flex-end"><button type="button" class="nut" data-dong>Đóng</button></div>
+</dialog>
 <script>
 const $=id=>document.getElementById(id), K=new URLSearchParams(location.search).get('k');
-const HIEN=300; let ds=[], id='', baoXong='', chay=false, tuDatTen=false, thuMuc='', nganh={}, vung={}, mat=0;
+const HIEN=300; let ds=[], id='', baoXong='', chay=false, tuDatTen=false, thuMuc='', nganh={}, vung={}, moi={}, mat=0, mau='', logCu='', daXong=0, henUoc=0, files=[];
+const MAU='Chào {tên cửa hàng}, em bên ... Bên em đang có ... Anh/chị cho em xin vài phút trao đổi nhé ạ.';
 const goi=async(p,d)=>{const r=await fetch(p+(p.includes('?')?'&':'?')+'k='+encodeURIComponent(K),d?{method:'POST',body:JSON.stringify(d)}:{});const j=await r.json();if(!r.ok)throw Error(j.loi||'Có lỗi xảy ra');return j};
 const el=(t,o={},...c)=>{const e=Object.assign(document.createElement(t),o);e.append(...c);return e};
 const so=n=>n.toLocaleString('vi-VN');
 const tach=s=>[...new Set(s.split(/[;,\n]/).map(x=>x.trim()).filter(Boolean))];
 const kieu=()=>document.querySelector('[name=kieu]:checked').value;
-const tinhChon=()=>[...document.querySelectorAll('#tinh input:checked')].map(x=>x.value);
+const tinhChon=()=>[...document.querySelectorAll('#tinh input')].filter(x=>x.checked||x.indeterminate).flatMap(x=>x.checked?x.gom:x.gom.filter(t=>x.phan.includes(t)));
 const khongDau=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase();
 function bao(t,loi){$('tb').hidden=!t;$('tb').textContent=t||'';$('tb').classList.toggle('loi',!!loi)}
 function gio(s){s=Math.round(s);if(s<60)return 'dưới 1 phút';const m=Math.round(s/60);return m<60?m+' phút':Math.floor(m/60)+' giờ '+(m%60?m%60+' phút':'')}
@@ -444,23 +552,30 @@ function veNganh(){const cur=tach($('tim').value).join();let ten='';
  return ten}
 function capNhat(){
  const ten=veNganh(), tk=tach($('tim').value), k=kieu(), t=tinhChon();
+ tinhDangChon=t;
  document.querySelectorAll('[data-kieu]').forEach(x=>x.hidden=x.dataset.kieu!==k);
  for(const b of $('vung').children){const v=b.dataset.v==='*'?Object.values(vung).flat():vung[b.dataset.v]||[];
   b.setAttribute('aria-pressed',v.length>0&&v.length===t.length&&v.every(x=>t.includes(x)))}
  $('bk-chu').textContent=$('ban_kinh').value+' km';
  if(!tuDatTen){const n=(ten||tk[0]||'ket qua').replace(/[\\/:*?"<>|]/g,' ').trim().slice(0,60);$('out').value=thuMuc+'\\SDT - '+n+'.xlsx'}
  const h=$('huyen').value.split('\n').filter(x=>x.trim()).length;
- const noi=k==='tinh'?t.length+' tỉnh':k==='huyen'?h+' nơi':'';
+ const noi=k==='tinh'?t.length+' tỉnh'+($('ten_moi').checked?' cũ':''):k==='huyen'?h+' nơi':'';
  const n=tk.length*(k==='tinh'?t.length:h);
  $('uoc').textContent=!tk.length?'Chưa có từ khoá.':k==='vitri'?`${tk.length} từ khoá, bán kính ${$('ban_kinh').value} km. Bán kính càng lớn quét càng lâu.`:
-  !n?(k==='tinh'?'Chưa chọn tỉnh nào.':'Chưa nhập huyện nào.'):`${noi} × ${tk.length} từ khoá = ${so(n)} lượt quét.`+(n>60?' Khá lâu, nên thử 1 tỉnh trước.':'');
+  !n?(k==='tinh'?'Chưa chọn tỉnh nào.':'Chưa nhập huyện nào.'):`${noi} × ${tk.length} từ khoá = ${so(n)} lượt quét.`+(daXong&&!$('quet_lai').checked?(daXong>=n?' Đã quét xong hết, tích "Quét lại từ đầu" để tìm cửa hàng mới.':` Đã xong ${so(daXong)}, còn ${so(n-daXong)}.`):n>60?' Khá lâu, nên thử 1 tỉnh trước.':'');
 }
+function doi(){capNhat();clearTimeout(henUoc);henUoc=setTimeout(async()=>{try{daXong=(await goi('/uoc',layForm())).xong||0;capNhat()}catch{}},250)}
 function layForm(){return{tim:$('tim').value,kieu:kieu(),tinh:tinhChon(),vi_tri:$('vi_tri').value,ban_kinh:+$('ban_kinh').value,huyen:$('huyen').value,
- chi_di_dong:$('chi_di_dong').checked,chua_web:$('chua_web').checked,sao_min:+$('sao_min').value,da_treo:$('da_treo').value,out:$('out').value,hien:$('hien').checked,tuDatTen}}
+ chi_di_dong:$('chi_di_dong').checked,chua_web:$('chua_web').checked,sao_min:+$('sao_min').value,da_treo:$('da_treo').value,out:$('out').value,hien:$('hien').checked,quet_lai:$('quet_lai').checked,ten_moi:$('ten_moi').checked,tuDatTen}}
+const che=s=>$('che').checked?s.slice(0,-3)+'•••':s;
+const dien=(m,r)=>m.replaceAll('{tên cửa hàng}',r['Tên cửa hàng']||'').replaceAll('{địa chỉ}',(r['Địa chỉ']||'').replace(/, Việt Nam$/,'')).replaceAll('{tỉnh}',r['Tỉnh/TP']||'').replaceAll('{ngành}',(r['Ngành']||'').toLowerCase());
 function dong(r){
- const b=el('button',{className:'sdt',type:'button',textContent:r['SĐT'],title:'Bấm để copy'});
- b.onclick=async()=>{await navigator.clipboard.writeText(r['SĐT']);b.textContent='Đã copy';setTimeout(()=>b.textContent=r['SĐT'],900)};
- const mo=el('td');for(const[t,u]of[['Zalo',r['Zalo']],['Maps',r['Google Maps']]])if(/^https:/.test(u||''))mo.append(el('a',{href:u,target:'_blank',rel:'noreferrer',textContent:t}));
+ const b=el('button',{className:'sdt',type:'button',textContent:che(r['SĐT']),title:'Bấm để copy'});
+ b.onclick=async()=>{await navigator.clipboard.writeText(r['SĐT']);b.textContent='Đã copy';setTimeout(()=>b.textContent=che(r['SĐT']),900)};
+ const mo=el('td');
+ if(r['Zalo']){const z=el('button',{className:'lien',type:'button',textContent:'Zalo',title:'Copy tin mẫu và mở Zalo'});
+  z.onclick=async()=>{try{if(mau){await navigator.clipboard.writeText(dien(mau,r));z.textContent='Đã copy tin';setTimeout(()=>z.textContent='Zalo',1800)}await goi('/link',{url:r['Zalo']})}catch(x){bao(x.message,true)}};mo.append(z)}
+ if(r['Google Maps'])mo.append(el('button',{className:'lien',type:'button',textContent:'Maps',onclick(){goi('/link',{url:r['Google Maps']}).catch(x=>bao(x.message,true))}}));
  const s=r['Điểm sao'];
  return el('tr',{},el('td',{},b,el('small',{textContent:r['Loại số']})),
   el('td',{},r['Tên cửa hàng']||'',el('small',{textContent:[r['Ngành'],r['Địa chỉ']].filter(Boolean).join(', ')})),
@@ -475,12 +590,17 @@ function ve(s){
  $('tien').hidden=!s.chay;$('thanh').value=s.tong?s.i/s.tong:0;
  $('dang').textContent=s.q?'Đang quét: '+s.q:'Đang mở trình duyệt';
  $('con').textContent=s.dang_dung?'Đang dừng và lưu file':(s.tong?`Lượt ${Math.min(Math.floor(s.i)+1,s.tong)}/${s.tong}, `:'')+(s.con!=null?'còn khoảng '+gio(s.con):'đang ước lượng thời gian');
- $('log').textContent=s.log.join('\n');
+ logCu=s.log.join('\n');$('log').textContent=logCu;
  chay=s.chay;
  $('chay').textContent=s.dang_dung?'Đang dừng':chay?'Dừng và lưu':'Bắt đầu quét';$('chay').classList.toggle('dung',chay);$('chay').disabled=s.dang_dung;
  document.title=chay?`${s.dem.moi} số, đang quét`:'SDT Đại Lý';
  if(s.xong&&!chay&&baoXong!==s.id){baoXong=s.id;
-  bao(s.loi?s.loi+(s.dem.moi?` ${so(s.dem.moi)} số đã tìm được vẫn lưu trong Excel.`:''):s.dem.moi?`Xong, có ${so(s.dem.moi)} số mới. Đã lưu vào ${s.out}`:s.dem.trung?`Xong, không có số mới: ${so(s.dem.trung)} số tìm được đều đã có trong file. Thử từ khoá hoặc khu vực khác.`:'Xong, không có số mới. Thử từ khoá khác hoặc bớt bộ lọc.',!!s.loi)}
+  $('quet_lai').checked=false;doi();
+  const m=s.dem.moi;
+  bao(s.loi?s.loi+(m?` ${so(m)} số đã tìm được vẫn lưu trong Excel.`:''):
+   m?`Xong, có ${so(m)} số mới chưa có trong file. Đã lưu vào ${s.out}`:
+   s.bo_qua&&!s.tong?'Các lượt này đã quét xong từ trước. Tích "Quét lại từ đầu" nếu muốn tìm cửa hàng mới mở.':
+   s.dem.trung?`Xong, không có số mới: ${so(s.dem.trung)} số tìm được đều đã có trong file. Thử từ khoá hoặc khu vực khác.`:'Xong, không có số mới. Thử từ khoá khác hoặc bớt bộ lọc.',!!s.loi)}
 }
 async function hoi(){try{const s=await goi(`/state?id=${id}&n=${ds.length}`);if(mat>2)bao('');mat=0;ve(s)}catch(e){if(++mat===3){chay=false;bao('Mất kết nối với tool. Hãy đóng cửa sổ này và mở lại app.',true)}}setTimeout(hoi,1000)}
 $('form').onsubmit=async e=>{e.preventDefault();try{if(chay){$('chay').disabled=true;await goi('/stop',{})}else{bao('');await goi('/start',layForm())}}catch(x){bao(x.message,true)}};
@@ -496,17 +616,44 @@ $('loc-tinh').oninput=()=>{const q=khongDau($('loc-tinh').value.trim());document
 $('loc-tinh').onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
 addEventListener('beforeunload',e=>{if(chay)e.preventDefault()});
 addEventListener('pagehide',()=>navigator.sendBeacon('/bye?k='+encodeURIComponent(K),'{}'));
-function chonTinh(l){document.querySelectorAll('#tinh input').forEach(x=>x.checked=l.includes(x.value))}
+function chonTinh(l){document.querySelectorAll('#tinh input').forEach(x=>{x.phan=x.gom.filter(t=>l.includes(t));x.checked=x.phan.length===x.gom.length;x.indeterminate=!x.checked&&x.phan.length>0})}
+function veTinh(chon){const m=$('ten_moi').checked;$('tinh').replaceChildren();
+ for(const v in vung){const ds=m?Object.keys(moi).filter(t=>vung[v].includes(moi[t][0])):vung[v];
+  $('tinh').append(el('div',{className:'nhom'},el('div',{className:'vung',textContent:v}),el('div',{className:'luoi'},...[...ds].sort((a,b)=>a.localeCompare(b,'vi')).map(t=>{
+   const i=el('input',{type:'checkbox',value:t});i.gom=m?moi[t]:[t];i.phan=[];i.onchange=()=>i.phan=i.checked?i.gom:[];
+   return el('label',{title:i.gom.length>1?'Gồm: '+i.gom.join(', '):''},i,t)}))))}
+ chonTinh(chon);$('loc-tinh').value=''}
+$('ten_moi').onchange=()=>{const c=tinhDangChon;veTinh(c)};
+let tinhDangChon=[];
+document.querySelectorAll('[data-dong]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+function bao2(o,t,loi){o.hidden=!t;o.textContent=t;o.classList.toggle('loi',!!loi)}
+// soạn tin
+const MAUXEM={'Tên cửa hàng':'Cửa hàng Minh Phát','Địa chỉ':'12 Nguyễn Trãi, Cần Thơ, Việt Nam','Tỉnh/TP':'Cần Thơ','Ngành':'Cửa hàng'};
+const xemTin=()=>$('xemtin').textContent=dien($('mau').value,ds.at(-1)||MAUXEM)||'(chưa có nội dung)';
+$('soan').onclick=()=>{$('mau').value=mau||MAU;xemTin();$('d-tin').showModal()};
+$('mau').oninput=xemTin;
+for(const t of['{tên cửa hàng}','{địa chỉ}','{tỉnh}','{ngành}'])$('chen').append(el('button',{type:'button',className:'chip',textContent:t.slice(1,-1),onclick(){const m=$('mau');m.setRangeText(t,m.selectionStart,m.selectionEnd,'end');m.focus();xemTin()}}));
+$('luutin').onclick=()=>{mau=$('mau').value.trim();goi('/nho',{mau});$('d-tin').close()};
+// chia, gộp
+$('congcu').onclick=()=>{for(const i of['c-file','g-out'])$(i).value=$('out').value;bao2($('c-tb'),'');bao2($('g-tb'),'');$('d-cc').showModal()};
+$('c-chon').onclick=async()=>{const r=await goi('/pick',{loai:'excel'});if(r.file)$('c-file').value=r.file};
+$('g-chon').onclick=async()=>{const r=await goi('/pick',{loai:'out',cu:$('g-out').value});if(r.file)$('g-out').value=r.file};
+$('g-files').onclick=async()=>{const r=await goi('/pick',{loai:'nhieu'});if(r.files.length){files=r.files;$('g-ds').textContent=files.map(f=>f.split('\\').pop()).join(', ');$('g-lam').disabled=false}};
+async function lam(b,tb,f){b.disabled=true;try{bao2(tb,await f())}catch(x){bao2(tb,x.message,true)}b.disabled=false}
+$('c-lam').onclick=e=>lam(e.currentTarget,$('c-tb'),async()=>{const k=await goi('/chia',{file:$('c-file').value,ten:$('c-ten').value,chua_goi:$('c-chua').checked});goi('/nho',{ten_sale:$('c-ten').value});return 'Đã chia: '+Object.entries(k.chia).map(([t,n])=>`${t} ${so(n)} số`).join(', ')+'. Lưu trong '+k.thu_muc});
+$('g-lam').onclick=e=>lam(e.currentTarget,$('g-tb'),async()=>{const k=await goi('/gop',{files,out:$('g-out').value});return `Đã đọc ${so(k.doc)} dòng, thêm ${so(k.them)} số mới. File gộp có ${so(k.tong)} số: ${k.out}`});
+$('che').onchange=()=>{$('than').replaceChildren(...ds.slice(-HIEN).reverse().map(dong));goi('/nho',{che:$('che').checked})};
+$('baoloi').onclick=async()=>{await navigator.clipboard.writeText(`SDT Đại Lý ${$('ban').textContent}\n${$('tb').textContent}\n${logCu}`);bao('Đã copy nội dung lỗi. Dán vào trang vừa mở (cần tài khoản GitHub), hoặc gửi cho người đưa app cho bạn.');goi('/link',{url:'https://github.com/phongktcfc-tech/sdt-dai-ly/issues'})};
 (async()=>{
- const d=await goi('/init');nganh=d.nganh;vung=d.vung;thuMuc=d.thu_muc;
- for(const n in nganh)$('nganh').append(el('button',{type:'button',className:'chip',textContent:n,onclick(){$('tim').value=nganh[n].join(', ');capNhat()}}));
- for(const[v,t]of[...Object.keys(vung).map(x=>[x,x]),['*','Cả nước'],['','Bỏ chọn']]){const b=el('button',{type:'button',className:'chip',textContent:t,onclick(){chonTinh(v==='*'?Object.values(vung).flat():vung[v]||[]);capNhat()}});b.dataset.v=v;$('vung').append(b)}
- for(const v in vung)$('tinh').append(el('div',{className:'nhom'},el('div',{className:'vung',textContent:v}),el('div',{className:'luoi'},...[...vung[v]].sort((a,b)=>a.localeCompare(b,'vi')).map(t=>el('label',{},el('input',{type:'checkbox',value:t}),t)))));
+ const d=await goi('/init');nganh=d.nganh;vung=d.vung;moi=d.moi;thuMuc=d.thu_muc;$('ban').textContent='Phiên bản '+d.ban+'.';
+ for(const n in nganh)$('nganh').append(el('button',{type:'button',className:'chip',textContent:n,onclick(){$('tim').value=nganh[n].join(', ');doi()}}));
+ for(const[v,t]of[...Object.keys(vung).map(x=>[x,x]),['*','Cả nước'],['','Bỏ chọn']]){const b=el('button',{type:'button',className:'chip',textContent:t,onclick(){chonTinh(v==='*'?Object.values(vung).flat():vung[v]||[]);doi()}});b.dataset.v=v;$('vung').append(b)}
  const c=d.cai_dat;
+ if(c){mau=c.mau||'';$('che').checked=!!c.che;$('c-ten').value=c.ten_sale||'';$('ten_moi').checked=!!c.ten_moi}
  if(c&&c.kieu){for(const k of['tim','vi_tri','ban_kinh','huyen','sao_min','da_treo'])if(c[k]!=null)$(k).value=c[k];for(const k of['chi_di_dong','chua_web','hien'])$(k).checked=!!c[k];
-  chonTinh(c.tinh||[]);document.querySelector(`[name=kieu][value=${c.kieu}]`).checked=true;if(c.tuDatTen){tuDatTen=true;$('out').value=c.out}}
- else{$('tim').value=nganh['Vật tư nông nghiệp'].join(', ');chonTinh(vung['Miền Nam'])}
- $('form').addEventListener('input',capNhat);capNhat();hoi();
+  veTinh(c.tinh||[]);document.querySelector(`[name=kieu][value=${c.kieu}]`).checked=true;if(c.tuDatTen){tuDatTen=true;$('out').value=c.out}}
+ else{$('tim').value=nganh['Vật tư nông nghiệp'].join(', ');veTinh(['TP. Hồ Chí Minh'])}
+ $('form').addEventListener('input',e=>{if(e.target.id!=='loc-tinh')doi()});doi();hoi();
 })().catch(e=>bao(e.message,true));
 </script>
 </body>

@@ -9,6 +9,10 @@ Tìm số điện thoại cửa hàng, đại lý trên Google Maps theo ngành 
 - Quét theo tỉnh, theo huyện, hoặc bán kính quanh một vị trí
 - Lọc số di động, nơi chưa có website, điểm đánh giá, bỏ các số đã có
 - Excel có cột trạng thái gọi, ghi chú, link Zalo và sheet thống kê
+- Quét tiếp đúng chỗ đang dở, quét lại để tìm cửa hàng mới
+- Soạn tin Zalo mẫu, bấm vào cửa hàng là copy sẵn tin (không tự động gửi)
+- Chia số cho nhân viên sale, gộp nhiều file và bỏ số trùng
+- Chọn theo 63 tỉnh cũ hoặc 34 tỉnh mới, che 3 số cuối khi quay màn hình
 
 ## Lưu ý
 Số lấy từ thông tin công khai trên Google Maps. Việc lấy tự động có thể trái điều khoản của Google và có thể bị chặn tạm. Khi gọi hoặc nhắn quảng cáo, hãy tuân thủ quy định chống tin nhắn, cuộc gọi rác và bảo vệ dữ liệu cá nhân.
