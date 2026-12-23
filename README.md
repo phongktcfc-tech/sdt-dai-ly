@@ -1,8 +1,21 @@
-# SDT Đại Lý – tool lấy SĐT đại lý vật tư nông nghiệp từ Google Maps
+# SDT Đại Lý
 
-Mã nguồn của app `SDT_Dai_Ly.exe`. App tự tải 3 file `.py` trong repo này mỗi lần mở,
-nên sửa code ở đây là mọi người có bản mới ngay lần mở sau.
+Tìm số điện thoại cửa hàng, đại lý trên Google Maps theo ngành và khu vực, xuất ra Excel. Chạy trên Windows, miễn phí.
 
-- `sdt_gui.py` – giao diện
-- `lay_sdt_free.py` – phần quét Google Maps + xuất Excel
-- `lay_sdt.py` – danh sách tỉnh/từ khóa + chuẩn hóa/lọc trùng SĐT
+**Tải về:** vào [Releases](https://github.com/phongktcfc-tech/sdt-dai-ly/releases/latest), tải `SDT_Dai_Ly.zip`, giải nén, bấm đúp `SDT_Dai_Ly.exe`. App tự cập nhật mỗi lần mở.
+
+## Làm được gì
+- Tìm theo từ khoá bất kỳ, hoặc 12 ngành có sẵn
+- Quét theo tỉnh, theo huyện, hoặc bán kính quanh một vị trí
+- Lọc số di động, nơi chưa có website, điểm đánh giá, bỏ các số đã có
+- Excel có cột trạng thái gọi, ghi chú, link Zalo và sheet thống kê
+
+## Lưu ý
+Số lấy từ thông tin công khai trên Google Maps. Việc lấy tự động có thể trái điều khoản của Google và có thể bị chặn tạm. Khi gọi hoặc nhắn quảng cáo, hãy tuân thủ quy định chống tin nhắn, cuộc gọi rác và bảo vệ dữ liệu cá nhân.
+
+## Mã nguồn
+- `sdt_gui.py`: giao diện
+- `lay_sdt_free.py`: quét Google Maps và ghi Excel
+- `lay_sdt.py`: danh sách tỉnh, từ khoá, chuẩn hoá SĐT
+
+App tải 3 file này từ nhánh `main` mỗi lần mở, nên đẩy lên `main` là phát hành cho mọi người dùng.
